@@ -12,6 +12,8 @@
   <depend>setup_utils</depend>
   <depend>camera_preprocessing</depend>
   <depend>smarty_utils</depend>
+  <depend>std_msgs</depend>
+  <depend>state_msgs</depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
