@@ -12,7 +12,8 @@ import sensor_msgs
 from rclpy.qos import QoSProfile
 from smarty_utils.enums import NodeState
 from smarty_utils.smarty_node import SmartyNode
-from std_msgs.msg import Float32MultiArray
+from state_msgs.msg import Float32ArrayStamped
+from std_msgs.msg import Header
 from timing.timer import Timer
 
 from object_detection.detector import SSD
@@ -76,8 +77,8 @@ class ObjectDetectionNode(SmartyNode):
                 ),
             },
             published_topics={
-                "object_publisher": (Float32MultiArray, QoSProfile(depth=10)),
-                "sign_publisher": (Float32MultiArray, QoSProfile(depth=10)),
+                "object_publisher": (Float32ArrayStamped, QoSProfile(depth=10)),
+                "sign_publisher": (Float32ArrayStamped, QoSProfile(depth=10)),
                 "debug_img_publisher": (sensor_msgs.msg.Image, QoSProfile(depth=10)),
             },
         )
@@ -125,6 +126,7 @@ class ObjectDetectionNode(SmartyNode):
         }
 
         self.latest_image = None
+        self.latest_header = Header()
         self.cv_bridge = cv_bridge.CvBridge()
 
         # Initialize the SSD detector
@@ -198,14 +200,14 @@ class ObjectDetectionNode(SmartyNode):
         """Reset the node to its initial state."""
         self.get_logger().warning("⚠️ Resetting the node ...")
         self.latest_image = None
+        self.latest_header = Header()
 
     def loop(self):
         """Perception loop."""
         # Create empty message
-        obj_msg = Float32MultiArray()
-        sign_msg = Float32MultiArray()
-        obj_msg.data = []
-        sign_msg.data = []
+        # The detections keep the header of the camera frame they come from
+        obj_msg = Float32ArrayStamped(header=self.latest_header)
+        sign_msg = Float32ArrayStamped(header=self.latest_header)
 
         if self.latest_image is None:
             return
@@ -219,15 +221,17 @@ class ObjectDetectionNode(SmartyNode):
 
             # If an object (pedestrian or car) is detected publish it to the object topic
             if result and mapped_objects:
-                obj_msg = self.create_float32_multi_array([mapped_objects])
+                obj_msg.data = self.flatten_objects(mapped_objects)
 
             # If a sign is detected publish it to the sign topic
             if result and mapped_signs:
-                sign_msg = self.create_float32_multi_array([mapped_signs])
+                sign_msg.data = self.flatten_objects(mapped_signs)
 
             if self._debug:
                 self.debug_img_publisher.publish(
-                    self.cv_bridge.cv2_to_imgmsg(result_img, encoding="rgb8")
+                    self.cv_bridge.cv2_to_imgmsg(
+                        result_img, encoding="rgb8", header=self.latest_header
+                    )
                 )
         else:
             self.get_logger().info(
@@ -243,20 +247,20 @@ class ObjectDetectionNode(SmartyNode):
         if sign_msg.data:
             self.get_logger().info(f"Sign detected: {sign_msg.data}")
 
-    def create_float32_multi_array(self, objects: list) -> Float32MultiArray:
+    def flatten_objects(self, objects: list) -> list[float]:
         """
-        Create a Float32MultiArray message from a list of objects.
+        Flatten a list of objects to the data layout of the detection topics.
+
+        Every object takes 6 values: id, bottom-left x, bottom-left y,
+        bottom-right x, bottom-right y, score.
 
         Arguments:
             objects -- list of objects
 
         Returns:
-            Float32MultiArray message
+            Flat list of values
         """
         flat_objects = []
-        # Flatten the list of objects
-        objects = objects[0]
-        print(objects)
         for obj in objects:
             flat_objects.extend(
                 [
@@ -268,9 +272,7 @@ class ObjectDetectionNode(SmartyNode):
                     obj["score"],
                 ]
             )
-        float_array_msg = Float32MultiArray()
-        float_array_msg.data = flat_objects
-        return float_array_msg
+        return flat_objects
 
     def camera_image_callback(self, image_msg: sensor_msgs.msg.Image):
         """
@@ -284,6 +286,7 @@ class ObjectDetectionNode(SmartyNode):
         )
         current_image = cv2.cvtColor(current_image, cv2.COLOR_GRAY2BGR)
         self.latest_image = current_image
+        self.latest_header = image_msg.header
 
 
 def main(args=None):
